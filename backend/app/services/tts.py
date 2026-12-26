@@ -105,7 +105,7 @@ def _split_text_into_batches(text: str, max_chars: int = 260, min_chars: int = 1
             protected_text,
             flags=re.IGNORECASE,
         )
-    protected_text = re.sub(r'\b([A-Z])\.', r'\\1@@@', protected_text)
+    protected_text = re.sub(r'\b([A-Z])\.', r'\1@@@', protected_text)
     sentence_parts = [
         chunk.replace('@@@', '.').strip()
         for chunk in re.split(r'(?<=[.!?])\s+', protected_text)
