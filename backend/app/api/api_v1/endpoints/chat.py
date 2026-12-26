@@ -313,7 +313,7 @@ async def speak(request: Request, speak_data: SpeakRequest, current_user: User =
     clean_text = re.sub(r'_{3,}', '', clean_text)
     clean_text = re.sub(r'-{3,}', '', clean_text)
     clean_text = re.sub(r'\[Source:.*?\]', '', clean_text)
-    
+
     # Internal stop signal for THIS specific request
     import threading
     import asyncio
@@ -331,22 +331,39 @@ async def speak(request: Request, speak_data: SpeakRequest, current_user: User =
 
     watch_task = asyncio.create_task(watch_disconnect())
 
-    # Generator wrapper to monitor disconnection
-    async def disconnect_monitor_gen():
-        generator = stream_tts_wav_chunks(clean_text, disconnect_event)
+    # The TTS implementation is synchronous because Kokoro runs on CPU.
+    # Advance it in a worker thread so waiting for the next batch never blocks
+    # FastAPI's event loop. This is important for true HTTP streaming.
+    generator = stream_tts_wav_chunks(clean_text, disconnect_event)
+    sentinel = object()
+
+    def get_next_chunk():
         try:
-            for chunk in generator:
+            return next(generator)
+        except StopIteration:
+            return sentinel
+
+    async def disconnect_monitor_gen():
+        try:
+            while not disconnect_event.is_set():
+                chunk = await asyncio.to_thread(get_next_chunk)
+                if chunk is sentinel:
+                    break
                 if disconnect_event.is_set():
                     break
                 yield chunk
-        except Exception as e:
-            disconnect_event.set()
-            raise e
         finally:
             disconnect_event.set()
+            generator.close()
             watch_task.cancel()
 
     return StreamingResponse(
         disconnect_monitor_gen(),
-        media_type="application/x-ndjson"
+        media_type="application/x-ndjson",
+        headers={
+            # Prevent intermediary/proxy buffering or transformation of TTS chunks.
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
     )
