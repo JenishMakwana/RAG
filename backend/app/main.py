@@ -65,6 +65,8 @@ app.add_middleware(
 async def startup_event():
     init_db()
     init_qdrant()
+    # Do not block API startup on large voice-model downloads/initialization.
+    speech_model_manager.start_background_warmup()
 
 app.include_router(api_router)
 
