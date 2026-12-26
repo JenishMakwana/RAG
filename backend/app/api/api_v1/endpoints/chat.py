@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from ... import deps
 from ....models.user import User
 from ....core.config import settings
-from ....models.user import User
 from ....models.chat import ChatSession, ChatMessage
 from ....schemas.chat import ChatQuery
 from ....services.rag_service import get_rag_service
@@ -62,7 +61,7 @@ async def build_chat_title(query: str) -> str:
         messages = [HumanMessage(content=prompt)]
         response = await get_rag_service().llm.ainvoke(messages)
         return response.content.strip().strip('"').strip("'")[:60]
-    except:
+    except Exception:
         return cleaned[:30] + "..."
 
 @router.get("/sessions")
