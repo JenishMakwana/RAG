@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from .core.rate_limit import rate_limiter, RATE_LIMIT_RULES, GLOBAL_RATE_LIMIT
+import hashlib
 from .api.api_v1.api import api_router
 from .core.config import settings
 from .db.init_db import init_db, init_qdrant
@@ -16,12 +17,24 @@ app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0")
 @app.middleware("http")
 async def security_and_rate_limit_middleware(request: Request, call_next):
     # CORS is configured separately below; this middleware only handles quotas.
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
     client = request.client.host if request.client else "unknown"
-    forwarded = request.headers.get("x-forwarded-for")
-    # Only trust the first forwarded address when the app is behind a proxy.
-    # Hugging Face/Vercel provide this header; direct deployments fall back to host.
-    client_key = (forwarded.split(",")[0].strip() if forwarded else client)[:128]
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        # Use a one-way token fingerprint for authenticated quotas. Never store the token.
+        client_key = "token:" + hashlib.sha256(authorization[7:].encode("utf-8")).hexdigest()[:32]
+    else:
+        client_key = "ip:" + client[:128]
     path = request.url.path.rstrip("/") or "/"
+
+    # Reject obviously oversized requests before multipart/body parsing.
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit():
+        max_mb = settings.MAX_UPLOAD_SIZE_MB if path == "/documents/upload" else settings.MAX_VOICE_SIZE_MB if path == "/voice/transcribe" else 2
+        if int(content_length) > max_mb * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": f"Request exceeds the {max_mb} MB limit."})
 
     allowed, retry_after = rate_limiter.check(f"global:{client_key}", GLOBAL_RATE_LIMIT)
     if not allowed:
