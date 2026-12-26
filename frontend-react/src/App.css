@@ -1943,15 +1943,27 @@ mark.highlight-sentence {
   }
 }
 
-.voice-control-unready {
-  opacity: 0.42;
-  cursor: not-allowed !important;
+.voice-control-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.voice-control-unready:hover {
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-muted);
-  border-color: var(--glass-border);
-  transform: none;
+.voice-control-wrapper.voice-control-unready {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.voice-control-wrapper.voice-control-unready > button {
+  pointer-events: none;
+}
+
+.voice-control-wrapper.voice-control-unready:hover {
+  opacity: 0.58;
+}
+
+.speak-btn:disabled,
+.icon-btn:disabled {
+  cursor: not-allowed;
 }
 
