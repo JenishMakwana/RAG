@@ -248,6 +248,22 @@ export default function ChatWindow({
   }, [token]);
 
   useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      if (audioRef.current) {
+        audioRef.current.onplay = null;
+        audioRef.current.onended = null;
+        audioRef.current.pause();
+        audioRef.current.src = "";
+      }
+      audioQueueRef.current.forEach(item => URL.revokeObjectURL(item.url));
+      audioQueueRef.current = [];
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
     const loadHistory = async () => {
       setHistoryLoading(true);
       try {
