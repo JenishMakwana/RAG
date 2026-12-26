@@ -13,9 +13,11 @@ if not settings.USE_POSTGRES:
 
 connect_args = {"check_same_thread": False} if not settings.USE_POSTGRES else {}
 
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args=connect_args
-)
+engine_kwargs = {"connect_args": connect_args, "pool_pre_ping": True, "pool_recycle": 1800}
+if settings.USE_POSTGRES or SQLALCHEMY_DATABASE_URL.startswith(("postgresql://", "postgresql+")):
+    engine_kwargs.update({"pool_size": 5, "max_overflow": 5})
+
+engine = create_engine(SQLALCHEMY_DATABASE_URL, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def get_db():
