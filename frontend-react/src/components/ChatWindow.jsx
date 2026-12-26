@@ -690,7 +690,14 @@ export default function ChatWindow({
                   <button 
                     className={`speak-btn ${speakingIdx === i ? 'speaking' : ''}`}
                     onClick={() => handleSpeak(m.text, i)}
-                    title={speakingIdx === i && ttsLoadingIdx === i ? "Preparing speech..." : "Read Aloud"}
+                    disabled={loading && i === messages.length - 1}
+                    title={
+                      loading && i === messages.length - 1
+                        ? "Wait until the answer is complete"
+                        : speakingIdx === i && ttsLoadingIdx === i
+                          ? "Preparing speech..."
+                          : "Read Aloud"
+                    }
                   >
                     {speakingIdx === i
                       ? (ttsLoadingIdx === i ? <span className="audio-loading-spinner" /> : <VolumeX size={16} />)
