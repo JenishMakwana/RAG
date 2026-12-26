@@ -1,8 +1,12 @@
 import os
 import tempfile
 from typing import Optional
-from fastapi import APIRouter, UploadFile, File
+from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
 from pydantic import BaseModel
+from ..api import deps
+from ..models.user import User
+from ..core.config import settings
+from ..core.utils import read_upload_limited
 import librosa
 import torch
 
@@ -63,10 +67,16 @@ class VoiceService:
             status: str
 
         @router.post("/transcribe", response_model=TranscriptionResponse)
-        async def voice_transcribe(file: UploadFile = File(...)):
-            suffix = os.path.splitext(file.filename or "")[1] or ".webm"
+        async def voice_transcribe(file: UploadFile = File(...), current_user: User = Depends(deps.get_current_active_user)):
+            suffix = os.path.splitext(file.filename or "")[1].lower() or ".webm"
+            if suffix not in {".webm", ".wav", ".mp3", ".m4a", ".ogg"}:
+                raise HTTPException(status_code=415, detail="Unsupported audio format.")
+            try:
+                audio_bytes = await read_upload_limited(file, settings.MAX_VOICE_SIZE_MB * 1024 * 1024)
+            except ValueError as exc:
+                raise HTTPException(status_code=413, detail=str(exc))
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(await file.read())
+                tmp.write(audio_bytes)
                 tmp_path = tmp.name
             try:
                 text = self.transcribe(tmp_path)
