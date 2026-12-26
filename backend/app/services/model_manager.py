@@ -123,18 +123,21 @@ class SpeechModelManager:
         threading.Thread(target=self.warmup_models, name="speech-model-warmup", daemon=True).start()
 
     def get_stt_processor(self):
-        if self._stt_processor is None:
-            self._load_stt_model()
+        with self._lock:
+            if self._stt_processor is None:
+                self._load_stt_model()
         return self._stt_processor
 
     def get_stt_model(self):
-        if self._stt_model is None:
-            self._load_stt_model()
+        with self._lock:
+            if self._stt_model is None:
+                self._load_stt_model()
         return self._stt_model
 
     def get_tts_pipeline(self):
-        if self._tts_pipeline is None:
-            self._load_tts_pipeline()
+        with self._lock:
+            if self._tts_pipeline is None:
+                self._load_tts_pipeline()
         return self._tts_pipeline
 
 speech_model_manager = SpeechModelManager()
