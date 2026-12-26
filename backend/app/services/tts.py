@@ -84,7 +84,7 @@ def get_tts_wav(text):
     buffer.seek(0)
     return buffer.read()
 
-def _split_text_into_batches(text: str, max_chars: int = 260, min_chars: int = 110):
+def _split_text_into_batches(text: str, max_chars: int = 180, min_chars: int = 70):
     """Create short speech batches so generation and playback can overlap.
 
     Prefer sentence boundaries, but split unusually long sentences on word
