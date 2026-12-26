@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from ... import deps
+from ....models.user import User
 from ....core.config import settings
 from ....models.user import User
 from ....models.chat import ChatSession, ChatMessage
@@ -50,7 +51,7 @@ def clean_context_text(text: str) -> str:
 router = APIRouter()
 
 class SpeakRequest(BaseModel):
-    text: str
+    text: str = Field(..., min_length=1, max_length=12000)
 
 async def build_chat_title(query: str) -> str:
     cleaned = re.sub(r"\s+", " ", query or "").strip()
@@ -299,7 +300,7 @@ def delete_session(session_id: str, db: Session = Depends(deps.get_db), current_
     return {"message": "Session and associated documents deleted"}
 
 @router.post("/speak")
-async def speak(request: Request, speak_data: SpeakRequest):
+async def speak(request: Request, speak_data: SpeakRequest, current_user: User = Depends(deps.get_current_active_user)):
     # Sanitize text for TTS
     clean_text = speak_data.text
     clean_text = re.sub(r'#+\s+', '', clean_text)
