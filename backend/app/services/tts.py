@@ -100,15 +100,15 @@ def _split_text_into_batches(text: str, max_chars: int = 260, min_chars: int = 1
     ]
     for abbr in abbreviations:
         protected_text = re.sub(
-            rf'\\b{abbr}\\.',
+            rf'\b{abbr}\.',
             f'{abbr}@@@',
             protected_text,
             flags=re.IGNORECASE,
         )
-    protected_text = re.sub(r'\\b([A-Z])\\.', r'\\1@@@', protected_text)
+    protected_text = re.sub(r'\b([A-Z])\.', r'\\1@@@', protected_text)
     sentence_parts = [
         chunk.replace('@@@', '.').strip()
-        for chunk in re.split(r'(?<=[.!?])\\s+', protected_text)
+        for chunk in re.split(r'(?<=[.!?])\s+', protected_text)
         if chunk.strip()
     ]
 
@@ -230,7 +230,7 @@ def stream_tts_wav_chunks(text, cancel_event=None):
             yield json.dumps({
                 "audio": audio_b64,
                 "text": batch_text,
-            }) + "\\n"
+            }) + "\n"
     finally:
         local_stop_signal.set()
         while True:
