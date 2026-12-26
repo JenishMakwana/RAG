@@ -768,6 +768,17 @@ export default function ChatWindow({
               <span>Processing and embedding documents... Please wait.</span>
             </div>
           )}
+          {!voiceStatus.ready && voiceStatus.warming_up && (
+            <div className="voice-status" role="status">
+              <span className="audio-loading-spinner" />
+              <span>Preparing voice features in the background — chat is ready.</span>
+            </div>
+          )}
+          {voiceStatus.error && !voiceStatus.warming_up && (
+            <div className="voice-status voice-status-error" role="status">
+              Voice features are temporarily unavailable. Text chat is still available.
+            </div>
+          )}
           <form onSubmit={handleSubmit} className="chat-input-wrapper">
             <label className="icon-btn" title="Attach Document">
               <input type="file" accept=".pdf" multiple style={{display: 'none'}} onChange={handleUpload} disabled={loading || uploading} />
