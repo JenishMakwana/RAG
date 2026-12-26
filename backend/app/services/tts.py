@@ -85,65 +85,63 @@ def get_tts_wav(text):
     return buffer.read()
 
 def _split_text_into_batches(text: str, max_chars: int = 180, min_chars: int = 70):
-    """Create short speech batches so generation and playback can overlap.
+    """Split speech into sentence-sized batches.
 
-    Prefer sentence boundaries, but split unusually long sentences on word
-    boundaries. Keeping batches bounded is important on CPU-only deployments:
-    the first batch can play while the next batch is synthesized.
+    Each complete sentence is its own TTS batch so the first sentence can be
+    synthesized and streamed immediately while later sentences are generated
+    by the background producer. Very long sentences are split on word
+    boundaries to keep CPU synthesis bounded.
     """
-    protected_text = text
+    if not text or not text.strip():
+        return []
+
+    # Protect common abbreviations so their periods do not terminate a
+    # sentence. Decimal numbers and initials are protected as well.
+    protected = text.strip()
     abbreviations = [
-        'No', 'v', 'vs', 'Art', 'Sec', 'para', 'exh', 'cl', 'st', 'adv',
-        'cr', 'rev', 'app', 'spl', 'petn', 'writ', 'pil', 'scc', 'air',
-        'scr', 'ilr', 'guj', 'bom', 'del', 'Mr', 'Mrs', 'Ms', 'Dr',
-        'Justice', 'Hon', 'Honble', 'Honourable', 'Chief'
+        "No", "v", "vs", "Art", "Sec", "para", "exh", "cl", "st", "adv",
+        "cr", "rev", "app", "spl", "petn", "writ", "pil", "scc", "air",
+        "scr", "ilr", "guj", "bom", "del", "Mr", "Mrs", "Ms", "Dr",
+        "Justice", "Hon", "Honble", "Honourable", "Chief"
     ]
     for abbr in abbreviations:
-        protected_text = re.sub(
-            rf'\b{abbr}\.',
-            f'{abbr}@@@',
-            protected_text,
+        protected = re.sub(
+            rf"\\b{re.escape(abbr)}\\.",
+            f"{abbr}@@@",
+            protected,
             flags=re.IGNORECASE,
         )
-    protected_text = re.sub(r'\b([A-Z])\.', r'\1@@@', protected_text)
+
+    protected = re.sub(r"\\b([A-Z])\\.", r"\1@@@", protected)
+    protected = re.sub(r"(?<=\\d)\\.(?=\\d)", "@@@", protected)
+
+    # Sentence boundary = punctuation followed by whitespace/end of text.
     sentence_parts = [
-        chunk.replace('@@@', '.').strip()
-        for chunk in re.split(r'(?<=[.!?])\s+', protected_text)
-        if chunk.strip()
+        part.replace("@@@", ".").strip()
+        for part in re.split(r"(?<=[.!?])(?:[\\s]+|$)", protected)
+        if part.strip()
     ]
 
     batches = []
-    current = ""
-
-    def flush():
-        nonlocal current
-        if current.strip():
-            batches.append(current.strip())
-            current = ""
-
     for sentence in sentence_parts:
-        # Split pathological single sentences without losing words.
-        if len(sentence) > max_chars:
-            words = sentence.split()
-            for word in words:
-                candidate = f"{current} {word}".strip()
-                if len(candidate) > max_chars and current:
-                    flush()
-                current = f"{current} {word}".strip()
-            if len(current) >= min_chars:
-                flush()
+        if len(sentence) <= max_chars:
+            batches.append(sentence)
             continue
 
-        candidate = f"{current} {sentence}".strip()
-        if current and len(candidate) > max_chars:
-            flush()
-        current = f"{current} {sentence}".strip()
+        # A pathological sentence is still bounded, but remains sentence-like
+        # until it exceeds the CPU-friendly maximum.
+        words = sentence.split()
+        current = ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if current and len(candidate) > max_chars:
+                batches.append(current)
+                current = word
+            else:
+                current = candidate
+        if current:
+            batches.append(current)
 
-        # Do not make the first batch unnecessarily large.
-        if len(current) >= max_chars:
-            flush()
-
-    flush()
     return batches
 
 
