@@ -10,8 +10,6 @@ warnings.filterwarnings("ignore")
 
 SPEECH_SPEED = 1  # Slower than default 1.0
 
-# Global event to stop any ongoing TTS generation across streams
-stop_tts_event = threading.Event()
 tts_generation_lock = threading.Lock()
 
 def clean_text_for_speech(text: str) -> str:
@@ -90,9 +88,6 @@ def stream_tts_wav_chunks(text, cancel_event=None):
     pipeline = get_kokoro_pipeline()
     voice = "af_sarah"   
     
-    # Reset the global stop event at the start of a new stream
-    stop_tts_event.clear()
-    
     protected_text = text
     abbreviations = ['No', 'v', 'vs', 'Art', 'Sec', 'para', 'exh', 'cl', 'st', 'adv', 'cr', 'rev', 'app', 'spl', 'petn', 'writ', 'pil', 'scc', 'air', 'scr', 'ilr', 'guj', 'bom', 'del', 'Mr', 'Mrs', 'Ms', 'Dr', 'Justice', 'Hon', 'Honble', 'Honourable', 'Chief']
     
@@ -121,7 +116,7 @@ def stream_tts_wav_chunks(text, cancel_event=None):
     def producer():
         try:
             for s_raw in raw_sentences:
-                if local_stop_signal.is_set() or stop_tts_event.is_set() or (cancel_event and cancel_event.is_set()):
+                if local_stop_signal.is_set() or (cancel_event and cancel_event.is_set()):
                     break
                 
                 s_clean = clean_text_for_speech(s_raw)
@@ -132,7 +127,7 @@ def stream_tts_wav_chunks(text, cancel_event=None):
                     generator = pipeline(s_clean, voice=voice, speed=SPEECH_SPEED)
                     sentence_audio_chunks = []
                     for gs, ps, audio in generator:
-                        if (cancel_event and cancel_event.is_set()) or stop_tts_event.is_set() or local_stop_signal.is_set():
+                        if (cancel_event and cancel_event.is_set()) or local_stop_signal.is_set():
                             break
                         sentence_audio_chunks.append(audio)
                 
@@ -143,7 +138,12 @@ def stream_tts_wav_chunks(text, cancel_event=None):
                     sf.write(buffer, full_audio, 24000, format='WAV')
                     buffer.seek(0)
                     audio_bytes = buffer.read()
-                    q.put((s_raw, audio_bytes))
+                    while not local_stop_signal.is_set() and not (cancel_event and cancel_event.is_set()):
+                        try:
+                            q.put((s_raw, audio_bytes), timeout=0.5)
+                            break
+                        except queue.Full:
+                            continue
             q.put(None)
         except Exception as e:
             print(f"TTS Producer error: {e}")
@@ -168,10 +168,6 @@ def stream_tts_wav_chunks(text, cancel_event=None):
                 q.get_nowait()
             except queue.Empty:
                 break
-
-def stop_audio():
-    # Signal the generator to stop producing chunks
-    stop_tts_event.set()
 
 def is_audio_playing():
     # Deprecated for server-side logic
