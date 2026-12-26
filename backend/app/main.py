@@ -1,5 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from .core.rate_limit import rate_limiter, RATE_LIMIT_RULES, GLOBAL_RATE_LIMIT
 from .api.api_v1.api import api_router
 from .core.config import settings
 from .db.init_db import init_db, init_qdrant
@@ -7,11 +10,39 @@ import uvicorn
 import threading
 from .services.model_manager import speech_model_manager
 
-app = FastAPI(title=settings.PROJECT_NAME)
+app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0")
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    # CORS is configured separately below; this middleware only handles quotas.
+    client = request.client.host if request.client else "unknown"
+    forwarded = request.headers.get("x-forwarded-for")
+    # Only trust the first forwarded address when the app is behind a proxy.
+    # Hugging Face/Vercel provide this header; direct deployments fall back to host.
+    client_key = (forwarded.split(",")[0].strip() if forwarded else client)[:128]
+    path = request.url.path.rstrip("/") or "/"
+
+    allowed, retry_after = rate_limiter.check(f"global:{client_key}", GLOBAL_RATE_LIMIT)
+    if not allowed:
+        return JSONResponse(status_code=429, content={"detail": "Too many requests. Please try again later."}, headers={"Retry-After": str(retry_after)})
+
+    rule = RATE_LIMIT_RULES.get(path)
+    if rule:
+        allowed, retry_after = rate_limiter.check(f"{path}:{client_key}", rule)
+        if not allowed:
+            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded for this endpoint. Please try again later."}, headers={"Retry-After": str(retry_after)})
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Cache-Control"] = "no-store" if path.startswith(("/token", "/register", "/chat", "/documents", "/voice")) else "no-cache"
+    return response
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
