@@ -1918,18 +1918,40 @@ mark.highlight-sentence {
   animation: spin 0.75s linear infinite;
 }
 
-.voice-status {
+.voice-notice {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  padding: 0.45rem 0.75rem;
-  margin: 0 0 0.6rem;
-  color: var(--text-muted);
+  justify-content: center;
+  min-height: 32px;
+  padding: 0.4rem 0.75rem;
+  margin: 0 0 0.5rem;
+  color: var(--text-secondary);
   font-size: 0.78rem;
   line-height: 1.3;
+  text-align: center;
+  animation: voiceNoticeIn 0.18s ease-out;
 }
 
-.voice-status-error {
-  color: #f59e0b;
+@keyframes voiceNoticeIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.voice-control-unready {
+  opacity: 0.42;
+  cursor: not-allowed !important;
+}
+
+.voice-control-unready:hover {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  border-color: var(--glass-border);
+  transform: none;
 }
 
