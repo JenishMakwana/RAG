@@ -23,6 +23,12 @@ async def upload_document(
     db: Session = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
+    original_filename = os.path.basename(file.filename or "").strip()
+    if not original_filename or len(original_filename) > 255:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    if not original_filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=415, detail="Only PDF documents are supported.")
+
     query = db.query(Document).filter(
         Document.user_id == str(current_user.id),
         Document.filename == original_filename
@@ -34,12 +40,6 @@ async def upload_document(
         
     if query.first():
         raise HTTPException(status_code=409, detail=f"Document '{original_filename}' already indexed.")
-
-    original_filename = os.path.basename(original_filename or "").strip()
-    if not original_filename or len(original_filename) > 255:
-        raise HTTPException(status_code=400, detail="Invalid filename.")
-    if not original_filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=415, detail="Only PDF documents are supported.")
 
     try:
         file_header = await file.read(5)
