@@ -68,6 +68,11 @@ async def startup_event():
 
 app.include_router(api_router)
 
+@app.api_route("/healthz", methods=["GET", "HEAD"])
+def healthz():
+    """Lightweight liveness endpoint for monitors and load balancers."""
+    return {"status": "ok"}
+
 @app.api_route("/", methods=["GET", "HEAD"])
 def read_root():
     return {"status": "ok", "message": "Legal Case Law RAG Assistant API is running"}
