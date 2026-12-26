@@ -10,7 +10,7 @@ from ....db.init_db import q_client, COLLECTION_NAME, get_vector_store
 from ....models.user import User
 from ....models.document import Document
 from ....services.pdf_processor import process_pdf
-from ....services.rag_service import rag_service
+from ....services.rag_service import get_rag_service
 from qdrant_client.http import models as rest
 
 router = APIRouter()
@@ -44,6 +44,9 @@ async def upload_document(
         if not chunks:
             raise HTTPException(status_code=400, detail="No text extracted")
         
+        # Load the heavy RAG models only when document processing actually needs them.
+        rag_service = get_rag_service()
+
         # Legal Audit
         text_sample = "\n".join([c["text"] for c in chunks[:3]])
         if not rag_service.validate_is_legal(text_sample):

@@ -1,5 +1,6 @@
 import os
 import logging
+import threading
 import torch
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -236,4 +237,20 @@ class RAGService:
         except:
             return True
 
-rag_service = RAGService()
+
+# Lazy singleton: keep heavy embedding/reranker model loading out of application startup.
+# This allows lightweight endpoints such as GET / to respond immediately after a
+# Hugging Face Space wakes from idle sleep.
+_rag_service = None
+_rag_service_lock = threading.Lock()
+
+
+def get_rag_service():
+    global _rag_service
+
+    if _rag_service is None:
+        with _rag_service_lock:
+            if _rag_service is None:
+                _rag_service = RAGService()
+
+    return _rag_service
