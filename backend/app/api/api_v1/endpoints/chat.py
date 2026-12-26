@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from ... import deps
-from ....core.config import settings
 from ....models.user import User
+from ....core.config import settings
 from ....models.chat import ChatSession, ChatMessage
 from ....schemas.chat import ChatQuery
 from ....services.rag_service import get_rag_service
@@ -14,7 +14,7 @@ from ....db.session import SessionLocal
 from qdrant_client.http import models as rest
 from ....services.tts import get_tts_wav, stream_tts_wav_chunks
 import re
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 def clean_context_text(text: str) -> str:
     if not text:
@@ -50,7 +50,7 @@ def clean_context_text(text: str) -> str:
 router = APIRouter()
 
 class SpeakRequest(BaseModel):
-    text: str
+    text: str = Field(..., min_length=1, max_length=12000)
 
 async def build_chat_title(query: str) -> str:
     cleaned = re.sub(r"\s+", " ", query or "").strip()
@@ -61,13 +61,13 @@ async def build_chat_title(query: str) -> str:
         messages = [HumanMessage(content=prompt)]
         response = await get_rag_service().llm.ainvoke(messages)
         return response.content.strip().strip('"').strip("'")[:60]
-    except:
+    except Exception:
         return cleaned[:30] + "..."
 
 @router.get("/sessions")
 def list_sessions(db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
     user_id_str = str(current_user.id)
-    sessions = db.query(ChatSession).filter(ChatSession.user_id == user_id_str).order_by(ChatSession.created_at.desc()).all()
+    sessions = db.query(ChatSession).filter(ChatSession.user_id == user_id_str).order_by(ChatSession.created_at.desc()).limit(100).all()
     return {"sessions": [{"id": s.id, "title": s.title, "date": s.created_at} for s in sessions]}
 
 @router.get("/history/{session_id}")
@@ -76,7 +76,8 @@ def get_history(session_id: str, db: Session = Depends(deps.get_db), current_use
     messages = db.query(ChatMessage).filter(
         ChatMessage.user_id == user_id_str,
         ChatMessage.session_id == session_id
-    ).order_by(ChatMessage.timestamp.asc()).all()
+    ).order_by(ChatMessage.timestamp.desc()).limit(500).all()
+    messages.reverse()
     
     # Also fetch linked documents
     from ....models.document import Document
@@ -91,10 +92,10 @@ def get_history(session_id: str, db: Session = Depends(deps.get_db), current_use
     }
 
 class ChatQuery(BaseModel):
-    query: str
-    session_id: str
-    filename: Optional[str] = None
-    filenames: Optional[List[str]] = None
+    query: str = Field(..., min_length=1, max_length=4000)
+    session_id: str = Field(..., min_length=1, max_length=128)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    filenames: Optional[List[str]] = Field(default=None, max_length=20)
 
 @router.post("/")
 async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
@@ -104,6 +105,12 @@ async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), c
         vector_store = get_vector_store(rag_service.embeddings)
         user_id_f = rest.FieldCondition(key="metadata.user_id", match=rest.MatchValue(value=user_id_str))
         
+        # A session identifier is a user-owned resource once persisted.
+        # Never allow one user's session id to be reused by another user.
+        existing_session = db.query(ChatSession).filter(ChatSession.id == chat_data.session_id).first()
+        if existing_session and existing_session.user_id != user_id_str:
+            raise HTTPException(status_code=403, detail="You do not have access to this chat session.")
+
         # 1. Broad Session Search (Selection-Aware)
         must_conditions = [user_id_f, rest.FieldCondition(key="metadata.session_id", match=rest.MatchValue(value=chat_data.session_id))]
         if chat_data.filenames and len(chat_data.filenames) > 0:
@@ -259,13 +266,12 @@ async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), c
                 final_db.commit()
 
         return StreamingResponse(response_generator(), media_type="text/plain")
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Backend Error: {str(e)}"
-        )
+    except HTTPException:
+        raise
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Unhandled chat request error")
+        raise HTTPException(status_code=500, detail="An internal server error occurred.")
 
 @router.delete("/session/{session_id}")
 def delete_session(session_id: str, db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
@@ -293,7 +299,7 @@ def delete_session(session_id: str, db: Session = Depends(deps.get_db), current_
     return {"message": "Session and associated documents deleted"}
 
 @router.post("/speak")
-async def speak(request: Request, speak_data: SpeakRequest):
+async def speak(request: Request, speak_data: SpeakRequest, current_user: User = Depends(deps.get_current_active_user)):
     # Sanitize text for TTS
     clean_text = speak_data.text
     clean_text = re.sub(r'#+\s+', '', clean_text)

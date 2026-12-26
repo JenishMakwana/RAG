@@ -72,11 +72,13 @@ def init_qdrant():
         except Exception as idx_err:
             print(f"[-] Index creation note for {field}: {idx_err}")
 
-    # Run a lightweight backfill check for older documents
-    try:
-        backfill_missing_metadata()
-    except Exception as e:
-        print(f"Backfill error: {e}")
+    # Metadata backfill can scan the entire collection and must not block
+    # every cold start in production. Run it explicitly when maintenance is needed.
+    if settings.BACKFILL_QDRANT_METADATA_ON_STARTUP:
+        try:
+            backfill_missing_metadata()
+        except Exception as e:
+            print(f"Backfill error: {e}")
 
 def backfill_missing_metadata():
     """Detects documents with missing total_pages/timestamp and repairs them."""

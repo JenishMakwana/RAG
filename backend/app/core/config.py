@@ -20,6 +20,10 @@ else:
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Legal Case Law RAG"
+    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000,https://gma-ten.vercel.app")
+    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "25"))
+    MAX_VOICE_SIZE_MB: int = int(os.getenv("MAX_VOICE_SIZE_MB", "10"))
+    BACKFILL_QDRANT_METADATA_ON_STARTUP: bool = os.getenv("BACKFILL_QDRANT_METADATA_ON_STARTUP", "false").lower() == "true"
     
     # Auth
     SECRET_KEY: str = os.getenv("SECRET_KEY", "legal-rag-secret-2026")

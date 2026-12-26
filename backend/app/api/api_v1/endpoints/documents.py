@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from langchain_core.documents import Document as LCDocument
 from ... import deps
 from ....core.config import settings
+from ....core.utils import read_upload_limited
 from ....db.init_db import q_client, COLLECTION_NAME, get_vector_store
 from ....models.user import User
 from ....models.document import Document
@@ -22,9 +23,15 @@ async def upload_document(
     db: Session = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
+    original_filename = os.path.basename(file.filename or "").strip()
+    if not original_filename or len(original_filename) > 255:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    if not original_filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=415, detail="Only PDF documents are supported.")
+
     query = db.query(Document).filter(
         Document.user_id == str(current_user.id),
-        Document.filename == file.filename
+        Document.filename == original_filename
     )
     if session_id:
         query = query.filter(Document.session_id == session_id)
@@ -32,15 +39,28 @@ async def upload_document(
         query = query.filter(Document.session_id == None)
         
     if query.first():
-        raise HTTPException(status_code=409, detail=f"Document '{file.filename}' already indexed.")
+        raise HTTPException(status_code=409, detail=f"Document '{original_filename}' already indexed.")
 
-    temp_path = f"temp_{uuid.uuid4()}_{file.filename}"
+    try:
+        file_header = await file.read(5)
+        await file.seek(0)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Unable to read uploaded file.")
+    if file_header != b"%PDF-":
+        raise HTTPException(status_code=415, detail="The uploaded file is not a valid PDF.")
+
+    temp_path = os.path.join(settings.BASE_DIR, f"temp_{uuid.uuid4().hex}.pdf")
+    try:
+        file_bytes = await read_upload_limited(file, settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024)
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+
     with open(temp_path, "wb") as buffer:
-        buffer.write(await file.read())
-    
+        buffer.write(file_bytes)
+
     start_time = time.time()
     try:
-        chunks = process_pdf(temp_path, current_user.id, file.filename, session_id)
+        chunks = process_pdf(temp_path, current_user.id, original_filename, session_id)
         if not chunks:
             raise HTTPException(status_code=400, detail="No text extracted")
         
@@ -59,7 +79,7 @@ async def upload_document(
         embed_time = time.time() - start_time
         new_doc = Document(
             user_id=str(current_user.id), 
-            filename=file.filename, 
+            filename=original_filename, 
             session_id=session_id,
             chunk_count=len(chunks),
             embed_time_seconds=round(embed_time, 2)
@@ -67,7 +87,7 @@ async def upload_document(
         db.add(new_doc)
         db.commit()
         return {
-            "message": f"Successfully indexed {file.filename}",
+            "message": f"Successfully indexed {original_filename}",
             "chunks": len(chunks),
             "time": round(embed_time, 2)
         }

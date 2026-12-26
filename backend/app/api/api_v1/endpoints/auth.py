@@ -2,6 +2,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from ... import deps
 from ....core import security
 from ....core.config import settings
@@ -14,15 +15,20 @@ router = APIRouter()
 
 @router.post("/register", response_model=dict)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
+    username = user_in.username.strip()
+    email = user_in.email.strip().lower()
+    if len(username) < 3 or len(username) > 64:
+        raise HTTPException(status_code=400, detail="Username must be between 3 and 64 characters.")
+
     # Check if username exists
-    user = db.query(User).filter(User.username == user_in.username).first()
+    user = db.query(User).filter(User.username == username).first()
     if user:
         raise HTTPException(
             status_code=400,
             detail="The user with this username already exists in the system.",
         )
     # Check if email exists
-    user = db.query(User).filter(User.email == user_in.email).first()
+    user = db.query(User).filter(User.email == email).first()
     if user:
         raise HTTPException(
             status_code=400,
@@ -31,12 +37,16 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
     
     hashed_password = security.get_password_hash(user_in.password)
     new_user = User(
-        username=user_in.username, 
-        email=user_in.email,
+        username=username, 
+        email=email,
         hashed_password=hashed_password
     )
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An account with that username or email already exists.")
     return {"message": "User registered successfully"}
 
 @router.post("/token", response_model=Token)
@@ -44,7 +54,8 @@ def login_access_token(
     db: Session = Depends(get_db), form_data: OAuth2PasswordRequestForm = Depends()
 ) -> Any:
     # Treat the username field from the form as email
-    user = db.query(User).filter(User.email == form_data.username).first()
+    email = form_data.username.strip().lower()
+    user = db.query(User).filter(User.email == email).first()
     if not user or not security.verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
