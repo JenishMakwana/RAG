@@ -119,6 +119,7 @@ class SpeechModelManager:
         with self._lock:
             if self._warmed_up or self._warming_up:
                 return
+            self._warming_up = True
         threading.Thread(target=self.warmup_models, name="speech-model-warmup", daemon=True).start()
 
     def get_stt_processor(self):
