@@ -56,6 +56,7 @@ export default function ChatWindow({
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingVoice, setIsProcessingVoice] = useState(false);
   const [speakingIdx, setSpeakingIdx] = useState(null);
+  const [voiceNotice, setVoiceNotice] = useState(null);
   const messagesEndRef = useRef(null);
   const audioRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -362,7 +363,20 @@ export default function ChatWindow({
     }
   };
 
+  const showVoiceNotice = (message) => {
+    setVoiceNotice(message);
+    window.clearTimeout(showVoiceNotice.timeoutId);
+    showVoiceNotice.timeoutId = window.setTimeout(() => {
+      setVoiceNotice(null);
+    }, 3500);
+  };
+
   const toggleVoice = async () => {
+    if (!voiceStatus.stt_ready) {
+      showVoiceNotice('Voice input is still preparing. It will be available in a few seconds.');
+      return;
+    }
+
     if (isRecording) {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
         mediaRecorderRef.current.stop();
@@ -470,6 +484,11 @@ export default function ChatWindow({
   };
 
   const handleSpeak = async (text, index) => {
+    if (!voiceStatus.tts_ready) {
+      showVoiceNotice('Voice playback is still preparing. It will be available in a few seconds.');
+      return;
+    }
+
     // If clicking same button while playing, STOP everything
     if (speakingIdx === index) {
       if (audioRef.current) {
@@ -704,14 +723,15 @@ export default function ChatWindow({
                 )}
                 {m.role === 'assistant' && !m.text.startsWith('✅') && !m.text.includes('No documents found') && (
                   <button 
-                    className={`speak-btn ${speakingIdx === i ? 'speaking' : ''}`}
+                    className={`speak-btn ${speakingIdx === i ? 'speaking' : ''} ${!voiceStatus.tts_ready ? 'voice-control-unready' : ''}`}
                     onClick={() => handleSpeak(m.text, i)}
                     disabled={loading && i === messages.length - 1}
+                    aria-disabled={!voiceStatus.tts_ready}
                     title={
                       loading && i === messages.length - 1
                         ? "Wait until the answer is complete"
-                        : speakingIdx === i && ttsLoadingIdx === i
-                          ? "Preparing speech..."
+                        : !voiceStatus.tts_ready
+                          ? "Voice playback is preparing"
                           : "Read Aloud"
                     }
                   >
@@ -791,15 +811,9 @@ export default function ChatWindow({
               <span>Processing and embedding documents... Please wait.</span>
             </div>
           )}
-          {!voiceStatus.ready && voiceStatus.warming_up && (
-            <div className="voice-status" role="status">
-              <span className="audio-loading-spinner" />
-              <span>Preparing voice features in the background — chat is ready.</span>
-            </div>
-          )}
-          {voiceStatus.error && !voiceStatus.warming_up && (
-            <div className="voice-status voice-status-error" role="status">
-              Voice features are temporarily unavailable. Text chat is still available.
+          {voiceNotice && (
+            <div className="voice-notice" role="status" aria-live="polite">
+              <span>{voiceNotice}</span>
             </div>
           )}
           <form onSubmit={handleSubmit} className="chat-input-wrapper">
@@ -809,10 +823,19 @@ export default function ChatWindow({
             </label>
             <button 
               type="button" 
-              className={`icon-btn voice-btn ${isRecording ? 'recording' : ''}`}
+              className={`icon-btn voice-btn ${isRecording ? 'recording' : ''} ${!voiceStatus.stt_ready ? 'voice-control-unready' : ''}`}
               onClick={toggleVoice}
               disabled={loading || uploading || isProcessingVoice}
-              title={isProcessingVoice ? "Transcribing..." : isRecording ? "Stop recording" : "Speak your question"}
+              aria-disabled={!voiceStatus.stt_ready}
+              title={
+                isProcessingVoice
+                  ? "Transcribing..."
+                  : isRecording
+                    ? "Stop recording"
+                    : !voiceStatus.stt_ready
+                      ? "Voice input is preparing"
+                      : "Speak your question"
+              }
             >
               {isProcessingVoice ? <span className="audio-loading-spinner" /> : isRecording ? <MicOff size={20} /> : <Mic size={20} />}
             </button>
