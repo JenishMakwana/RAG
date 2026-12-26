@@ -29,7 +29,8 @@ import {
   fetchChatHistory, 
   uploadDocument, 
   transcribeVoice,
-  getTtsAudio
+  getTtsAudio,
+  getAudioStatus
 } from '../api';
 
 // ... (existing functions)
@@ -218,6 +219,35 @@ export default function ChatWindow({
   };
 
   useEffect(() => {
+    let active = true;
+    let timer = null;
+
+    const pollVoiceStatus = async () => {
+      try {
+        const status = await getAudioStatus(token);
+        if (!active) return;
+        setVoiceStatus(status);
+
+        if (!status.ready) {
+          timer = setTimeout(pollVoiceStatus, 3000);
+        }
+      } catch (err) {
+        // Voice status is advisory; chat should remain usable if it fails.
+        if (active) {
+          timer = setTimeout(pollVoiceStatus, 5000);
+        }
+      }
+    };
+
+    if (token) pollVoiceStatus();
+
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [token]);
+
+  useEffect(() => {
     const loadHistory = async () => {
       setHistoryLoading(true);
       try {
@@ -366,6 +396,13 @@ export default function ChatWindow({
   const isPlayingRef = useRef(false);
   const ttsStreamDoneRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [ttsLoadingIdx, setTtsLoadingIdx] = useState(null);
+  const [voiceStatus, setVoiceStatus] = useState({
+    tts_ready: false,
+    stt_ready: false,
+    warming_up: true,
+    ready: false,
+  });
 
   const setPlayingState = (playing) => {
     isPlayingRef.current = playing;
@@ -434,6 +471,7 @@ export default function ChatWindow({
       audioQueueRef.current.forEach(item => URL.revokeObjectURL(item.url));
       audioQueueRef.current = [];
       setSpeakingIdx(null);
+      setTtsLoadingIdx(null);
       setPlayingState(false);
       setHighlightedInfo({ msgIdx: null, sentence: null, wordIdx: -1 });
       return;
@@ -467,12 +505,14 @@ export default function ChatWindow({
     });
     
     setSpeakingIdx(index);
+    setTtsLoadingIdx(voiceStatus.tts_ready ? null : index);
     setHighlightedInfo({ msgIdx: index, sentence: null, wordIdx: -1 });
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     try {
       const response = await getTtsAudio(token, text, controller.signal);
+      setTtsLoadingIdx(null);
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -549,6 +589,7 @@ export default function ChatWindow({
       } else if (!isPlayingRef.current && audioQueueRef.current.length === 0) {
         setPlayingState(false);
         setSpeakingIdx(null);
+        setTtsLoadingIdx(null);
         setHighlightedInfo({ msgIdx: null, sentence: null, wordIdx: -1 });
       }
     } catch (err) {
@@ -557,6 +598,7 @@ export default function ChatWindow({
         ttsStreamDoneRef.current = true;
         setPlayingState(false);
         setSpeakingIdx(null);
+        setTtsLoadingIdx(null);
       }
     }
   };
@@ -647,9 +689,11 @@ export default function ChatWindow({
                   <button 
                     className={`speak-btn ${speakingIdx === i ? 'speaking' : ''}`}
                     onClick={() => handleSpeak(m.text, i)}
-                    title="Read Aloud"
+                    title={speakingIdx === i && ttsLoadingIdx === i ? "Preparing speech..." : "Read Aloud"}
                   >
-                    {speakingIdx === i ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                    {speakingIdx === i
+                      ? (ttsLoadingIdx === i ? <span className="audio-loading-spinner" /> : <VolumeX size={16} />)
+                      : <Volume2 size={16} />}
                   </button>
                 )}
               </div>
@@ -733,8 +777,9 @@ export default function ChatWindow({
               className={`icon-btn voice-btn ${isRecording ? 'recording' : ''}`}
               onClick={toggleVoice}
               disabled={loading || uploading || isProcessingVoice}
+              title={isProcessingVoice ? "Transcribing..." : isRecording ? "Stop recording" : "Speak your question"}
             >
-              {isRecording ? <MicOff size={20} /> : <Mic size={20} />}
+              {isProcessingVoice ? <span className="audio-loading-spinner" /> : isRecording ? <MicOff size={20} /> : <Mic size={20} />}
             </button>
             <input
               type="text"
