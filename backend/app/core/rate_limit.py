@@ -61,7 +61,7 @@ RATE_LIMIT_RULES = {
     "/register": RateLimitRule(limit=5, window_seconds=3600),
     "/token": RateLimitRule(limit=10, window_seconds=300),
     "/documents/upload": RateLimitRule(limit=5, window_seconds=600),
-    "/chat/": RateLimitRule(limit=12, window_seconds=60),
+    "/chat": RateLimitRule(limit=12, window_seconds=60),
     "/chat/speak": RateLimitRule(limit=10, window_seconds=600),
     "/voice/transcribe": RateLimitRule(limit=10, window_seconds=600),
 }
