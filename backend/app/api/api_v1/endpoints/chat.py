@@ -67,7 +67,7 @@ async def build_chat_title(query: str) -> str:
 @router.get("/sessions")
 def list_sessions(db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
     user_id_str = str(current_user.id)
-    sessions = db.query(ChatSession).filter(ChatSession.user_id == user_id_str).order_by(ChatSession.created_at.desc()).all()
+    sessions = db.query(ChatSession).filter(ChatSession.user_id == user_id_str).order_by(ChatSession.created_at.desc()).limit(100).all()
     return {"sessions": [{"id": s.id, "title": s.title, "date": s.created_at} for s in sessions]}
 
 @router.get("/history/{session_id}")
@@ -76,7 +76,8 @@ def get_history(session_id: str, db: Session = Depends(deps.get_db), current_use
     messages = db.query(ChatMessage).filter(
         ChatMessage.user_id == user_id_str,
         ChatMessage.session_id == session_id
-    ).order_by(ChatMessage.timestamp.asc()).all()
+    ).order_by(ChatMessage.timestamp.desc()).limit(500).all()
+    messages.reverse()
     
     # Also fetch linked documents
     from ....models.document import Document
