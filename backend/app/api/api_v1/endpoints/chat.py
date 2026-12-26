@@ -352,9 +352,15 @@ async def speak(request: Request, speak_data: SpeakRequest, current_user: User =
                 if disconnect_event.is_set():
                     break
                 yield chunk
+        except asyncio.CancelledError:
+            # The HTTP stream can be cancelled while next(generator) is
+            # executing in a worker thread. Do not call generator.close()
+            # here: closing a running generator raises
+            # "ValueError: generator already executing".
+            disconnect_event.set()
+            raise
         finally:
             disconnect_event.set()
-            generator.close()
             watch_task.cancel()
 
     return StreamingResponse(
