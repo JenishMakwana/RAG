@@ -9,23 +9,33 @@ class SpeechModelManager:
         self._tts_pipeline = None
         self._lock = threading.Lock()
         self._warmed_up = False
+        self._warming_up = False
+        self._warmup_error = None
 
     def warmup_models(self):
         """Pre-downloads and warms up models in memory."""
         with self._lock:
-            if self._warmed_up:
+            if self._warmed_up or self._warming_up:
                 return
-
+            self._warming_up = True
+            self._warmup_error = None
             print("Global Model Manager: Starting warmup...")
-            self._load_stt_model()
-            self._load_tts_pipeline()
+            try:
+                # TTS is user-facing on the message bubble, so warm it first.
+                self._load_tts_pipeline()
+                self._warmup_tts()
 
-            # Optional: do a dummy generation to actually trigger weights
-            self._warmup_stt()
-            self._warmup_tts()
+                # STT is warmed next while the API remains available.
+                self._load_stt_model()
+                self._warmup_stt()
 
-            self._warmed_up = True
-            print("Global Model Manager: Warmup complete.")
+                self._warmed_up = True
+                print("Global Model Manager: Warmup complete.")
+            except Exception as e:
+                self._warmup_error = str(e)
+                print(f"Global Model Manager: Warmup failed: {e}")
+            finally:
+                self._warming_up = False
 
     def _load_stt_model(self):
         if self._stt_model is not None and self._stt_processor is not None:
@@ -87,19 +97,43 @@ class SpeechModelManager:
         except Exception as e:
             print(f"TTS Warmup failed: {e}")
 
+    def is_tts_ready(self):
+        return self._tts_pipeline is not None
+
+    def is_stt_ready(self):
+        return self._stt_model is not None and self._stt_processor is not None
+
+    def warmup_status(self):
+        return {
+            "tts_ready": self.is_tts_ready(),
+            "stt_ready": self.is_stt_ready(),
+            "warming_up": self._warming_up,
+            "ready": self.is_tts_ready() and self.is_stt_ready(),
+            "error": self._warmup_error,
+        }
+
+    def start_background_warmup(self):
+        with self._lock:
+            if self._warmed_up or self._warming_up:
+                return
+        threading.Thread(target=self.warmup_models, name="speech-model-warmup", daemon=True).start()
+
     def get_stt_processor(self):
-        if self._stt_processor is None:
-            self._load_stt_model()
+        with self._lock:
+            if self._stt_processor is None:
+                self._load_stt_model()
         return self._stt_processor
 
     def get_stt_model(self):
-        if self._stt_model is None:
-            self._load_stt_model()
+        with self._lock:
+            if self._stt_model is None:
+                self._load_stt_model()
         return self._stt_model
 
     def get_tts_pipeline(self):
-        if self._tts_pipeline is None:
-            self._load_tts_pipeline()
+        with self._lock:
+            if self._tts_pipeline is None:
+                self._load_tts_pipeline()
         return self._tts_pipeline
 
 speech_model_manager = SpeechModelManager()

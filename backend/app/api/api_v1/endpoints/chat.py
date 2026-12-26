@@ -64,6 +64,12 @@ async def build_chat_title(query: str) -> str:
     except Exception:
         return cleaned[:30] + "..."
 
+@router.get("/audio/status")
+def audio_status(current_user: User = Depends(deps.get_current_active_user)):
+    """Return readiness of the voice models without triggering a model load."""
+    from ....services.model_manager import speech_model_manager
+    return speech_model_manager.warmup_status()
+
 @router.get("/sessions")
 def list_sessions(db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
     user_id_str = str(current_user.id)

@@ -238,3 +238,18 @@ export async function getTtsAudio(token, text, signal) {
   return response;
 }
 
+
+
+export async function getAudioStatus(token) {
+  const response = await fetch(`${BASE_URL}/chat/audio/status`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    await handleResponseError(response, 'Failed to fetch voice status');
+  }
+
+  return await response.json();
+}
