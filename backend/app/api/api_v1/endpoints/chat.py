@@ -14,7 +14,7 @@ from ....db.session import SessionLocal
 from qdrant_client.http import models as rest
 from ....services.tts import get_tts_wav, stream_tts_wav_chunks
 import re
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 def clean_context_text(text: str) -> str:
     if not text:
@@ -91,10 +91,10 @@ def get_history(session_id: str, db: Session = Depends(deps.get_db), current_use
     }
 
 class ChatQuery(BaseModel):
-    query: str
-    session_id: str
-    filename: Optional[str] = None
-    filenames: Optional[List[str]] = None
+    query: str = Field(..., min_length=1, max_length=4000)
+    session_id: str = Field(..., min_length=1, max_length=128)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    filenames: Optional[List[str]] = Field(default=None, max_length=20)
 
 @router.post("/")
 async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
@@ -104,6 +104,12 @@ async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), c
         vector_store = get_vector_store(rag_service.embeddings)
         user_id_f = rest.FieldCondition(key="metadata.user_id", match=rest.MatchValue(value=user_id_str))
         
+        # A session identifier is a user-owned resource once persisted.
+        # Never allow one user's session id to be reused by another user.
+        existing_session = db.query(ChatSession).filter(ChatSession.id == chat_data.session_id).first()
+        if existing_session and existing_session.user_id != user_id_str:
+            raise HTTPException(status_code=403, detail="You do not have access to this chat session.")
+
         # 1. Broad Session Search (Selection-Aware)
         must_conditions = [user_id_f, rest.FieldCondition(key="metadata.session_id", match=rest.MatchValue(value=chat_data.session_id))]
         if chat_data.filenames and len(chat_data.filenames) > 0:
@@ -259,13 +265,12 @@ async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), c
                 final_db.commit()
 
         return StreamingResponse(response_generator(), media_type="text/plain")
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Backend Error: {str(e)}"
-        )
+    except HTTPException:
+        raise
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Unhandled chat request error")
+        raise HTTPException(status_code=500, detail="An internal server error occurred.")
 
 @router.delete("/session/{session_id}")
 def delete_session(session_id: str, db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
