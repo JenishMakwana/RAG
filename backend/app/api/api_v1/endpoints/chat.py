@@ -8,7 +8,7 @@ from ....core.config import settings
 from ....models.user import User
 from ....models.chat import ChatSession, ChatMessage
 from ....schemas.chat import ChatQuery
-from ....services.rag_service import rag_service
+from ....services.rag_service import get_rag_service
 from ....db.init_db import q_client, COLLECTION_NAME, get_vector_store
 from ....db.session import SessionLocal
 from qdrant_client.http import models as rest
@@ -59,7 +59,7 @@ async def build_chat_title(query: str) -> str:
         from langchain_core.messages import HumanMessage
         prompt = f"Short title (2-5 words) for: {cleaned}"
         messages = [HumanMessage(content=prompt)]
-        response = await rag_service.llm.ainvoke(messages)
+        response = await get_rag_service().llm.ainvoke(messages)
         return response.content.strip().strip('"').strip("'")[:60]
     except:
         return cleaned[:30] + "..."
@@ -100,6 +100,7 @@ class ChatQuery(BaseModel):
 async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), current_user: User = Depends(deps.get_current_active_user)):
     try:
         user_id_str = str(current_user.id)
+        rag_service = get_rag_service()
         vector_store = get_vector_store(rag_service.embeddings)
         user_id_f = rest.FieldCondition(key="metadata.user_id", match=rest.MatchValue(value=user_id_str))
         
