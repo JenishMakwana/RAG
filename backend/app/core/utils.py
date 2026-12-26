@@ -17,3 +17,18 @@ def build_chat_title_fallback(query: str) -> str:
     if len(words) > 8 or len(cleaned) > len(title):
         title = f"{title}..."
     return title[:60]
+
+
+async def read_upload_limited(upload_file, max_bytes: int) -> bytes:
+    """Read an UploadFile with an application-level size cap."""
+    total = 0
+    chunks = []
+    while True:
+        chunk = await upload_file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
