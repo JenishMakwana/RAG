@@ -106,19 +106,19 @@ def _split_text_into_batches(text: str, max_chars: int = 180, min_chars: int = 7
     ]
     for abbr in abbreviations:
         protected = re.sub(
-            rf"\\b{re.escape(abbr)}\\.",
+            rf"\b{re.escape(abbr)}\.",
             f"{abbr}@@@",
             protected,
             flags=re.IGNORECASE,
         )
 
-    protected = re.sub(r"\\b([A-Z])\\.", r"\1@@@", protected)
-    protected = re.sub(r"(?<=\\d)\\.(?=\\d)", "@@@", protected)
+    protected = re.sub(r"\b([A-Z])\.", r"\1@@@", protected)
+    protected = re.sub(r"(?<=\d)\.(?=\d)", "@@@", protected)
 
     # Sentence boundary = punctuation followed by whitespace/end of text.
     sentence_parts = [
         part.replace("@@@", ".").strip()
-        for part in re.split(r"(?<=[.!?])(?:[\\s]+|$)", protected)
+        for part in re.split(r"(?<=[.!?])(?:[\s]+|$)", protected)
         if part.strip()
     ]
 
