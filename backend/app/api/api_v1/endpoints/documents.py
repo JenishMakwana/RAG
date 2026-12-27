@@ -4,6 +4,7 @@ import time
 import hashlib
 from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Form
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from langchain_core.documents import Document as LCDocument
 from ... import deps
 from ....core.config import settings
@@ -30,17 +31,32 @@ async def upload_document(
     if not original_filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Only PDF documents are supported.")
 
-    query = db.query(Document).filter(
-        Document.user_id == str(current_user.id),
-        Document.filename == original_filename
-    )
     if session_id:
-        query = query.filter(Document.session_id == session_id)
-    else:
-        query = query.filter(Document.session_id == None)
-        
-    if query.first():
-        raise HTTPException(status_code=409, detail=f"Document '{original_filename}' already indexed.")
+        session_id = session_id.strip() or None
+    if session_id:
+        from ....models.chat import ChatSession
+
+        existing_session = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+        if existing_session and existing_session.user_id != str(current_user.id):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to this chat session.",
+            )
+
+    # A user must not have duplicate documents. Enforce filename uniqueness per
+    # user (across chats/sessions) before doing expensive parsing/embedding work.
+    filename_owner = db.query(Document).filter(
+        Document.user_id == str(current_user.id),
+        Document.filename == original_filename,
+    ).first()
+    if filename_owner:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Document '{original_filename}' is already indexed for this account. "
+                "Duplicate documents are not allowed."
+            ),
+        )
 
     try:
         file_header = await file.read(5)
@@ -60,22 +76,16 @@ async def upload_document(
     # exact same file even when the filename was changed.
     content_hash = hashlib.sha256(file_bytes).hexdigest()
 
-    duplicate_query = db.query(Document).filter(
+    existing_document = db.query(Document).filter(
         Document.user_id == str(current_user.id),
         Document.content_hash == content_hash,
-    )
-    if session_id:
-        duplicate_query = duplicate_query.filter(Document.session_id == session_id)
-    else:
-        duplicate_query = duplicate_query.filter(Document.session_id == None)
-
-    existing_document = duplicate_query.first()
+    ).first()
     if existing_document:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Document '{original_filename}' is already indexed in this chat. "
-                "No new embeddings were generated."
+                f"This document is already indexed for this account as '{existing_document.filename}'. "
+                "Duplicate documents are not allowed, so no new embeddings were generated."
             ),
         )
 
@@ -84,6 +94,8 @@ async def upload_document(
         buffer.write(file_bytes)
 
     start_time = time.time()
+    point_ids = []
+    cleanup_vectors = False
     try:
         chunks = process_pdf(temp_path, current_user.id, original_filename, session_id)
         if not chunks:
@@ -97,9 +109,16 @@ async def upload_document(
         if not rag_service.validate_is_legal(text_sample):
             raise HTTPException(status_code=400, detail="Not a legal document")
         
+        # Deterministic point IDs make retries idempotent and allow cleanup even
+        # if vector insertion fails partway through a batch.
+        point_ids = [
+            str(uuid.uuid5(uuid.NAMESPACE_URL, f"document:{current_user.id}:{content_hash}:{index}"))
+            for index in range(len(chunks))
+        ]
         vector_store = get_vector_store(rag_service.embeddings)
         docs = [LCDocument(page_content=c["text"], metadata=c["metadata"]) for c in chunks]
-        vector_store.add_documents(docs)
+        cleanup_vectors = True
+        vector_store.add_documents(docs, ids=point_ids)
         
         embed_time = time.time() - start_time
         new_doc = Document(
@@ -111,12 +130,35 @@ async def upload_document(
             embed_time_seconds=round(embed_time, 2)
         )
         db.add(new_doc)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            # Race-condition safety: another request indexed the same user document first.
+            raise HTTPException(
+                status_code=409,
+                detail="This document is already indexed for this account. Duplicate documents are not allowed.",
+            )
+        cleanup_vectors = False
         return {
             "message": f"Successfully indexed {original_filename}",
             "chunks": len(chunks),
             "time": round(embed_time, 2)
         }
+    except Exception:
+        # If indexing fails after vectors were added (validation/DB/other error),
+        # remove all planned point IDs so chunks are not left behind without a
+        # persisted document record.
+        if cleanup_vectors and point_ids:
+            try:
+                q_client.delete(
+                    collection_name=COLLECTION_NAME,
+                    points_selector=rest.PointIdsList(points=point_ids),
+                )
+            except Exception:
+                # Best-effort cleanup; DB remains the source of truth for ownership.
+                pass
+        raise
     finally:
         if os.path.exists(temp_path):
             os.remove(temp_path)

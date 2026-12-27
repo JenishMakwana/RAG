@@ -15,13 +15,19 @@ class Document(Base):
     content_hash = Column(String(64), nullable=True, index=True)
 
     __table_args__ = (
-        # A user cannot index the exact same file twice in the same chat.
-        # COALESCE keeps direct uploads (session_id=NULL) in the same uniqueness scope.
+        # A user must not have duplicate documents. Uniqueness is account-wide
+        # (not per chat/session) so the same file cannot be re-indexed across
+        # different chats.
         Index(
-            "uq_documents_user_content_session",
+            "uq_documents_user_content_hash",
             "user_id",
             "content_hash",
-            sa.func.coalesce(session_id, ""),
+            unique=True,
+        ),
+        Index(
+            "uq_documents_user_filename",
+            "user_id",
+            "filename",
             unique=True,
         ),
     )
