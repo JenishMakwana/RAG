@@ -4,7 +4,6 @@ import time
 import hashlib
 from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Form
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
 from langchain_core.documents import Document as LCDocument
 from ... import deps
 from ....core.config import settings
@@ -112,17 +111,7 @@ async def upload_document(
             embed_time_seconds=round(embed_time, 2)
         )
         db.add(new_doc)
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Document '{original_filename}' is already indexed in this chat. "
-                    "No duplicate embeddings were stored."
-                ),
-            )
+        db.commit()
         return {
             "message": f"Successfully indexed {original_filename}",
             "chunks": len(chunks),
