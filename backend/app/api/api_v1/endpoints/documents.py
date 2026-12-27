@@ -81,11 +81,10 @@ async def upload_document(
         )
 
     temp_path = os.path.join(settings.BASE_DIR, f"temp_{uuid.uuid4().hex}.pdf")
-    try:
-        with open(temp_path, "wb") as buffer:
-            buffer.write(file_bytes)
+    with open(temp_path, "wb") as buffer:
+        buffer.write(file_bytes)
 
-        start_time = time.time()
+    start_time = time.time()
     try:
         chunks = process_pdf(temp_path, current_user.id, original_filename, session_id)
         if not chunks:
