@@ -11,6 +11,108 @@ from ..models.chat import ChatSession, ChatMessage
 import sqlalchemy as sa
 import datetime
 
+def _remove_orphaned_qdrant_points(removed_docs, kept_scopes):
+    """Delete Qdrant chunks belonging to removed duplicate Document rows.
+
+    A metadata scope is (user_id, filename, session_id). If a kept document
+    shares the exact same scope, its chunks cannot be distinguished from the
+    duplicate's, so cleanup is skipped in that rare legacy case rather than
+    deleting the kept document's vectors too.
+    """
+    if not removed_docs:
+        return
+    try:
+        if not q_client.collection_exists(COLLECTION_NAME):
+            return
+    except Exception:
+        return
+
+    for doc in removed_docs:
+        scope = (str(doc["user_id"]), doc["filename"], doc["session_id"])
+        if scope in kept_scopes:
+            continue
+        must = [
+            rest.FieldCondition(
+                key="metadata.user_id",
+                match=rest.MatchValue(value=str(doc["user_id"])),
+            ),
+            rest.FieldCondition(
+                key="metadata.filename",
+                match=rest.MatchValue(value=doc["filename"]),
+            ),
+        ]
+        if doc["session_id"]:
+            must.append(
+                rest.FieldCondition(
+                    key="metadata.session_id",
+                    match=rest.MatchValue(value=doc["session_id"]),
+                )
+            )
+        else:
+            must.append(
+                rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.session_id"))
+            )
+        try:
+            q_client.delete(
+                collection_name=COLLECTION_NAME,
+                points_selector=rest.Filter(must=must),
+            )
+        except Exception:
+            # Best-effort cleanup. DB uniqueness still prevents new duplicates.
+            pass
+
+
+def _deduplicate_documents(conn):
+    """Remove existing per-user duplicate document rows, keeping the newest.
+
+    Older databases may contain the same filename/hash uploaded into different
+    chats. They are deduplicated before the unique indexes are created so the
+    startup migration does not fail and leave duplicates behind.
+    """
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, user_id, filename, session_id, content_hash "
+            "FROM documents ORDER BY id DESC"
+        )
+    ).mappings().all()
+    if not rows:
+        return
+
+    removed = []
+    kept_scopes = set()
+
+    # First pass: a user cannot have duplicate filenames.
+    seen_filenames = set()
+    survivors = []
+    for row in rows:
+        key = (str(row["user_id"]), row["filename"])
+        if key in seen_filenames:
+            removed.append(dict(row))
+            continue
+        seen_filenames.add(key)
+        survivors.append(row)
+
+    # Second pass: a user cannot have duplicate file content under another name.
+    seen_hashes = set()
+    for row in survivors:
+        content_hash = row["content_hash"]
+        key = (str(row["user_id"]), content_hash)
+        if content_hash and key in seen_hashes:
+            removed.append(dict(row))
+            continue
+        if content_hash:
+            seen_hashes.add(key)
+        kept_scopes.add((str(row["user_id"]), row["filename"], row["session_id"]))
+
+    if not removed:
+        return
+
+    for row in removed:
+        conn.execute(sa.text("DELETE FROM documents WHERE id = :id"), {"id": row["id"]})
+    conn.commit()
+    _remove_orphaned_qdrant_points(removed, kept_scopes)
+
+
 def safe_migrate():
     """Add new columns to existing tables without destroying data."""
     with engine.connect() as conn:
@@ -25,16 +127,25 @@ def safe_migrate():
         if 'content_hash' not in existing_doc_cols:
             conn.execute(sa.text("ALTER TABLE documents ADD COLUMN content_hash VARCHAR(64)"))
 
-        # Prevent exact duplicate uploads for the same user and chat. Existing
-        # rows may have NULL content_hash, so this index can be added safely
-        # without requiring an expensive historical re-hash of every file.
+        # Clean up duplicates created before uniqueness became account-wide.
+        _deduplicate_documents(conn)
+
+        # Replace the old per-session dedup index with per-user unique indexes.
         try:
-            conn.execute(sa.text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_user_content_session "
-                "ON documents (user_id, content_hash, COALESCE(session_id, ''))"
-            ))
-        except Exception as index_err:
-            print(f"Document dedup index note: {index_err}")
+            conn.execute(sa.text("DROP INDEX IF EXISTS uq_documents_user_content_session"))
+        except Exception:
+            pass
+        for index_name, columns in (
+            ("uq_documents_user_content_hash", "user_id, content_hash"),
+            ("uq_documents_user_filename", "user_id, filename"),
+        ):
+            try:
+                conn.execute(sa.text(
+                    f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} "
+                    f"ON documents ({columns})"
+                ))
+            except Exception as index_err:
+                print(f"Document dedup index note ({index_name}): {index_err}")
             
         # Users migration
         existing_user_cols = [c['name'] for c in inspector.get_columns('users')]
