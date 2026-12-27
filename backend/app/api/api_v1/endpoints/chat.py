@@ -9,6 +9,7 @@ from ....core.config import settings
 from ....models.chat import ChatSession, ChatMessage
 from ....schemas.chat import ChatQuery
 from ....services.rag_service import get_rag_service
+from ....services.document_service import list_user_documents
 from ....db.init_db import q_client, COLLECTION_NAME, get_vector_store
 from ....db.session import SessionLocal
 from qdrant_client.http import models as rest
@@ -108,6 +109,87 @@ async def query_chat(chat_data: ChatQuery, db: Session = Depends(deps.get_db), c
     try:
         user_id_str = str(current_user.id)
         rag_service = get_rag_service()
+
+        # Metadata queries must not go through vector retrieval. If the user
+        # asks which documents they uploaded, use the authenticated user's
+        # document metadata directly. This avoids relying on embeddings for
+        # an exact inventory question.
+        if rag_service.detect_intent(chat_data.query) == "DOCUMENT_LIST":
+            user_id_str = str(current_user.id)
+            query_lower = chat_data.query.lower()
+            session_scope = (
+                chat_data.session_id
+                if re.search(r"\b(this|current)\s+(chat|session)\b", query_lower)
+                else None
+            )
+            documents = list_user_documents(
+                db,
+                user_id=user_id_str,
+                session_id=session_scope,
+            )
+
+            # The same filename can exist in multiple chat sessions. Present
+            # an inventory of unique uploaded files, keeping the newest entry.
+            unique_documents = []
+            seen_filenames = set()
+            for document in documents:
+                filename = document["filename"]
+                if filename in seen_filenames:
+                    continue
+                seen_filenames.add(filename)
+                unique_documents.append(document)
+
+            if unique_documents:
+                scope_text = "in this chat" if session_scope else "across your account"
+                lines = [
+                    f"You have {len(unique_documents)} uploaded document"
+                    f"{'s' if len(unique_documents) != 1 else ''} {scope_text}:"
+                ]
+                lines.extend(
+                    f"{index}. {document['filename']}"
+                    for index, document in enumerate(unique_documents, start=1)
+                )
+                answer = "\n".join(lines)
+            else:
+                scope_text = "in this chat" if session_scope else "in your account"
+                answer = f"You don't have any uploaded documents {scope_text}."
+
+            # Keep the metadata response in the same chat history as normal
+            # RAG answers, while avoiding an unnecessary LLM call.
+            session = db.query(ChatSession).filter(
+                ChatSession.id == chat_data.session_id
+            ).first()
+            if not session:
+                session = ChatSession(
+                    id=chat_data.session_id,
+                    user_id=user_id_str,
+                    title="Document List",
+                )
+                db.add(session)
+
+            db.add(ChatMessage(
+                user_id=user_id_str,
+                session_id=chat_data.session_id,
+                role="user",
+                content=chat_data.query,
+            ))
+            db.add(ChatMessage(
+                user_id=user_id_str,
+                session_id=chat_data.session_id,
+                role="assistant",
+                content=answer,
+                sources=json.dumps([]),
+            ))
+            db.commit()
+
+            async def document_list_generator():
+                yield answer
+
+            return StreamingResponse(
+                document_list_generator(),
+                media_type="text/plain",
+            )
+
         vector_store = get_vector_store(rag_service.embeddings)
         user_id_f = rest.FieldCondition(key="metadata.user_id", match=rest.MatchValue(value=user_id_str))
         
