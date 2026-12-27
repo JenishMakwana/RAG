@@ -1,6 +1,7 @@
 import uuid
 import os
 import time
+import hashlib
 from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Form
 from sqlalchemy.orm import Session
 from langchain_core.documents import Document as LCDocument
@@ -49,12 +50,36 @@ async def upload_document(
     if file_header != b"%PDF-":
         raise HTTPException(status_code=415, detail="The uploaded file is not a valid PDF.")
 
-    temp_path = os.path.join(settings.BASE_DIR, f"temp_{uuid.uuid4().hex}.pdf")
     try:
         file_bytes = await read_upload_limited(file, settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024)
     except ValueError as exc:
         raise HTTPException(status_code=413, detail=str(exc))
 
+    # Hash the raw uploaded bytes before PDF parsing/model loading. This makes
+    # duplicate detection cheap and avoids regenerating embeddings for the
+    # exact same file even when the filename was changed.
+    content_hash = hashlib.sha256(file_bytes).hexdigest()
+
+    duplicate_query = db.query(Document).filter(
+        Document.user_id == str(current_user.id),
+        Document.content_hash == content_hash,
+    )
+    if session_id:
+        duplicate_query = duplicate_query.filter(Document.session_id == session_id)
+    else:
+        duplicate_query = duplicate_query.filter(Document.session_id == None)
+
+    existing_document = duplicate_query.first()
+    if existing_document:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Document '{original_filename}' is already indexed in this chat. "
+                "No new embeddings were generated."
+            ),
+        )
+
+    temp_path = os.path.join(settings.BASE_DIR, f"temp_{uuid.uuid4().hex}.pdf")
     with open(temp_path, "wb") as buffer:
         buffer.write(file_bytes)
 
@@ -79,8 +104,9 @@ async def upload_document(
         embed_time = time.time() - start_time
         new_doc = Document(
             user_id=str(current_user.id), 
-            filename=original_filename, 
+            filename=original_filename,
             session_id=session_id,
+            content_hash=content_hash,
             chunk_count=len(chunks),
             embed_time_seconds=round(embed_time, 2)
         )
