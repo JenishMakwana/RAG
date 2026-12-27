@@ -172,7 +172,33 @@ class RAGService:
             return [1.0 - (i * 0.01) for i in range(len(candidates))]
 
     def detect_intent(self, query: str) -> str:
-        query = query.lower()
+        query = query.lower().strip()
+
+        # Document-list requests are metadata queries, not semantic document
+        # retrieval queries. They must be handled deterministically so the
+        # answer does not depend on embedding similarity or the LLM.
+        document_list_phrases = [
+            "list my documents",
+            "list the documents",
+            "show my documents",
+            "show the documents",
+            "what documents",
+            "which documents",
+            "what files",
+            "which files",
+            "uploaded documents",
+            "uploaded files",
+            "documents uploaded",
+            "files uploaded",
+            "documents available",
+            "available documents",
+            "my documents",
+            "my files",
+        ]
+        if "document" in query or "file" in query:
+            if any(phrase in query for phrase in document_list_phrases):
+                return "DOCUMENT_LIST"
+
         if any(word in query for word in ["summary", "summarize", "brief", "overview"]):
             return "SUMMARY"
         elif any(word in query for word in ["judgment", "outcome", "verdict", "decision"]):
