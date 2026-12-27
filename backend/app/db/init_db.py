@@ -22,6 +22,19 @@ def safe_migrate():
             conn.execute(sa.text("ALTER TABLE documents ADD COLUMN chunk_count INTEGER"))
         if 'embed_time_seconds' not in existing_doc_cols:
             conn.execute(sa.text("ALTER TABLE documents ADD COLUMN embed_time_seconds REAL"))
+        if 'content_hash' not in existing_doc_cols:
+            conn.execute(sa.text("ALTER TABLE documents ADD COLUMN content_hash VARCHAR(64)"))
+
+        # Prevent exact duplicate uploads for the same user and chat. Existing
+        # rows may have NULL content_hash, so this index can be added safely
+        # without requiring an expensive historical re-hash of every file.
+        try:
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_user_content_session "
+                "ON documents (user_id, content_hash, COALESCE(session_id, ''))"
+            ))
+        except Exception as index_err:
+            print(f"Document dedup index note: {index_err}")
             
         # Users migration
         existing_user_cols = [c['name'] for c in inspector.get_columns('users')]
